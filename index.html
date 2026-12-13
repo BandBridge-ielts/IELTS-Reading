@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>IELTS Reading Practice Hub — Question-Type Sets</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.109.0"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&display=swap');
     body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
@@ -58,6 +59,61 @@
     @media (min-width: 1024px) {
       .desktop-split-left { width: var(--split-left, 52%); }
       .desktop-split-right { width: calc(100% - var(--split-left, 52%) - 10px); }
+    }
+    /* Engnovate-style user highlights & post-submit evidence highlights */
+    .user-hl {
+      border-radius: 3px;
+      padding: 1px 0;
+      cursor: pointer;
+      -webkit-box-decoration-break: clone;
+      box-decoration-break: clone;
+      transition: filter 0.15s;
+    }
+    .user-hl:hover { filter: brightness(0.93); }
+    .hl-yellow { background: #fef08a; color: #1e293b; }
+    .hl-green  { background: #bbf7d0; color: #14532d; }
+    .hl-blue   { background: #bae6fd; color: #0c4a6e; }
+    .hl-pink   { background: #fbcfe8; color: #831843; }
+    .ev-mark {
+      background: #7ef5c9;
+      color: #064e3b;
+      padding: 1px 2px;
+      border-radius: 3px;
+      -webkit-box-decoration-break: clone;
+      box-decoration-break: clone;
+      transition: background 0.25s, box-shadow 0.25s;
+    }
+    .ev-mark.ev-pulse {
+      background: #34d399;
+      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.38);
+    }
+    .ev-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 4px;
+      margin: 0 2px 0 3px;
+      font-family: 'Inter', sans-serif;
+      font-size: 11px;
+      font-weight: 800;
+      line-height: 1;
+      border-radius: 4px;
+      background: #ffffff;
+      color: #0f172a;
+      border: 1.5px solid #334155;
+      vertical-align: middle;
+      cursor: pointer;
+      user-select: none;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+      transition: transform 0.15s, background 0.15s;
+    }
+    .ev-badge.ev-ok { border-color: #059669; color: #047857; background: #ecfdf5; }
+    .ev-badge.ev-bad { border-color: #dc2626; color: #b91c1c; background: #fef2f2; }
+    .ev-badge:hover { transform: scale(1.12); }
+    .q-card-pulse {
+      box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.35) !important;
     }
   </style>
 </head>
@@ -265,6 +321,18 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
     </div>
   </div>
 
+  <!-- Floating Engnovate-style Text Highlight Popup -->
+  <div id="hlPopup" class="fixed z-[60] hidden items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-slate-900 text-white shadow-xl border border-slate-700 text-xs">
+    <button type="button" data-hl-pick="yellow" title="Highlight Yellow" class="w-5 h-5 rounded-full bg-[#fef08a] border-2 border-white/80 hover:scale-110 transition"></button>
+    <button type="button" data-hl-pick="green" title="Highlight Green" class="w-5 h-5 rounded-full bg-[#86efac] border-2 border-white/80 hover:scale-110 transition"></button>
+    <button type="button" data-hl-pick="blue" title="Highlight Blue" class="w-5 h-5 rounded-full bg-[#7dd3fc] border-2 border-white/80 hover:scale-110 transition"></button>
+    <button type="button" data-hl-pick="pink" title="Highlight Pink" class="w-5 h-5 rounded-full bg-[#f9a8d4] border-2 border-white/80 hover:scale-110 transition"></button>
+    <span class="w-px h-4 bg-slate-600 mx-0.5"></span>
+    <button type="button" id="hlAddNoteBtn" class="px-2 py-0.5 rounded-full bg-slate-700 hover:bg-slate-600 text-[11px] font-semibold transition">+ Note</button>
+    <button type="button" id="hlRemoveBtn" class="hidden px-2 py-0.5 rounded-full bg-rose-600 hover:bg-rose-500 text-[11px] font-semibold transition">Remove</button>
+    <button type="button" id="hlCloseBtn" class="ml-0.5 text-slate-400 hover:text-white px-1 font-bold" title="Close">✕</button>
+  </div>
+
   <!-- Embedded Grounded IELTS Dataset -->
   <script>
     // Optional: Pre-fill your free Supabase project URL & Anon Key here before hosting
@@ -407,6 +475,9 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
       timerHandle: null,
       fontSize: "base",     // 'sm' | 'base' | 'lg'
       highlightedParas: new Set(),
+      userHighlights: [],   // [{ id, pidx, start, end, color }]
+      hlColor: "yellow",    // 'yellow' | 'green' | 'blue' | 'pink'
+      showEvidence: true,   // Post-submit Engnovate mint-green answer highlights
       flaggedQs: new Set(),
       splitLeftPct: 52,
       focusMode: false,
@@ -445,28 +516,33 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
       return state.cloudUrl.startsWith("https://") && state.cloudKey.length > 10;
     }
 
-    function buildSupabaseHeaders(extra = {}) {
-      const headers = Object.assign({ "apikey": state.cloudKey }, extra);
-      if (state.cloudKey && !state.cloudKey.startsWith("sb_publishable_")) {
-        headers["Authorization"] = "Bearer " + state.cloudKey;
-      }
-      return headers;
+    let _sbClient = null;
+    let _sbClientSig = "";
+    function getSupabaseClient() {
+      if (!isCloudConfigured()) return null;
+      if (!window.supabase || typeof window.supabase.createClient !== "function") return null;
+      const url = state.cloudUrl.replace(/\/+$/, "");
+      const key = state.cloudKey.trim();
+      const sig = url + "|" + key;
+      if (_sbClient && _sbClientSig === sig) return _sbClient;
+      _sbClient = window.supabase.createClient(url, key, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+      });
+      _sbClientSig = sig;
+      return _sbClient;
     }
 
     async function pushAttemptToCloud(row) {
       if (!isCloudConfigured()) return;
       try {
-        const res = await fetch(`${state.cloudUrl.replace(/\/+$/, "")}/rest/v1/ielts_attempts`, {
-          method: "POST",
-          headers: buildSupabaseHeaders({
-            "Content-Type": "application/json",
-            "Prefer": "return=minimal"
-          }),
-          body: JSON.stringify(row)
-        });
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        const sb = getSupabaseClient();
+        if (!sb) throw new Error("Supabase SDK failed to load");
+        const { error } = await sb.from("ielts_attempts").insert([row]);
+        if (error) throw new Error(error.message || ("Code " + error.code));
+        state.cloudError = "";
       } catch (e) {
-        state.cloudError = "Saved locally (cloud sync failed: check Supabase URL/key & table policy).";
+        const msg = (e && e.message) ? e.message : "unknown error";
+        state.cloudError = `Saved locally (cloud sync failed: ${msg}).`;
       }
     }
 
@@ -480,15 +556,20 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
       const listEl = document.getElementById("lbScoresList");
       if (listEl) listEl.innerHTML = '<div class="text-xs text-slate-500 py-6 text-center">Loading live leaderboard...</div>';
       try {
-        const res = await fetch(`${state.cloudUrl.replace(/\/+$/, "")}/rest/v1/ielts_attempts?select=*&order=created_at.desc&limit=50`, {
-          headers: buildSupabaseHeaders()
-        });
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        state.cloudRows = await res.json();
+        const sb = getSupabaseClient();
+        if (!sb) throw new Error("Supabase SDK failed to load");
+        const { data, error } = await sb
+          .from("ielts_attempts")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(50);
+        if (error) throw new Error(error.message || ("Code " + error.code));
+        state.cloudRows = Array.isArray(data) ? data : [];
         state.cloudError = "";
       } catch (e) {
         state.cloudRows = [];
-        state.cloudError = "Could not load cloud leaderboard — showing local attempts instead.";
+        const msg = (e && e.message) ? e.message : "check Supabase URL, key & ielts_attempts table";
+        state.cloudError = `Could not load cloud leaderboard (${msg}) — showing local attempts instead.`;
       }
       renderLeaderboardList();
     }
@@ -694,6 +775,9 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
       state.timerSec = 0;
       state.timerPaused = false;
       state.highlightedParas = new Set();
+      state.userHighlights = [];
+      state.showEvidence = true;
+      hideHlPopup();
       state.flaggedQs = new Set();
       state.notesOpen = false;
       state.scratchpadText = "";
@@ -736,6 +820,408 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
       const cat = CATEGORIES.find(c => c.key === s.type);
       const grid = s.questions.map(q => isAnswerCorrect(q, state.userAnswers[q.num], s.type) ? "🟩" : "🟥").join("");
       return `IELTS Reading Assessment — ${state.studentName}\nSet ${s.code} (${cat ? cat.title : s.type}): "${s.passage_title}"\nScore: ${correctCount}/${total} (${pct}%) · Est. Band ${estimateBand(pct)}\nTime: ${formatTime(timeSec)}\nResults: ${grid}\nCan you beat my score on ${s.code}?`;
+    }
+
+    // ==================== HIGHLIGHTING & EVIDENCE ENGINE ====================
+
+    const EVIDENCE_CACHE = {};
+    let _pendingHlRange = null;   // { pidx, start, end, text }
+    let _pendingRemoveHlId = null;
+
+    function buildNormMap(str) {
+      let norm = "";
+      const map = [];
+      let inSpace = true;
+      for (let i = 0; i < str.length; i++) {
+        const ch = str[i].toLowerCase();
+        if ((ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9")) {
+          norm += ch;
+          map.push(i);
+          inSpace = false;
+        } else if (!inSpace) {
+          norm += " ";
+          map.push(i);
+          inSpace = true;
+        }
+      }
+      if (norm.endsWith(" ")) {
+        norm = norm.slice(0, -1);
+        map.pop();
+      }
+      return { norm, map };
+    }
+
+    function expandToWordBounds(raw, start, end) {
+      let s = Math.max(0, start);
+      let e = Math.min(raw.length, end);
+      while (s > 0 && /[A-Za-z0-9'’-]/.test(raw[s - 1])) s--;
+      while (e < raw.length && /[A-Za-z0-9'’-]/.test(raw[e])) e++;
+      if (e < raw.length && /[.,;:!?)'"”’]/.test(raw[e])) e++;
+      return [s, e];
+    }
+
+    function findEvidenceSpansForSet(s) {
+      if (EVIDENCE_CACHE[s.id]) return EVIDENCE_CACHE[s.id];
+      const paraMaps = s.paragraphs.map(p => buildNormMap(p.text || ""));
+      const rawByPara = {};
+      const qToPara = {};
+
+      s.questions.forEach(q => {
+        const exp = String(q.explanation || "").trim();
+        if (!exp || exp.length < 8) return;
+        const expNorm = buildNormMap(exp).norm;
+        if (!expNorm || expNorm.length < 6) return;
+
+        let matched = null;
+        // Pass 1: exact normalized substring match
+        for (let pi = 0; pi < paraMaps.length; pi++) {
+          const pm = paraMaps[pi];
+          const idx = pm.norm.indexOf(expNorm);
+          if (idx !== -1) {
+            const origStart = pm.map[idx];
+            const origEnd = pm.map[Math.min(pm.map.length - 1, idx + expNorm.length - 1)] + 1;
+            const [cs, ce] = expandToWordBounds(s.paragraphs[pi].text, origStart, origEnd);
+            matched = { pidx: pi, start: cs, end: ce };
+            break;
+          }
+        }
+
+        // Pass 2: anchor start + anchor end 6-word chunk match
+        if (!matched) {
+          const words = expNorm.split(" ").filter(Boolean);
+          if (words.length >= 5) {
+            const headChunk = words.slice(0, Math.min(6, words.length)).join(" ");
+            const tailChunk = words.slice(Math.max(0, words.length - 6)).join(" ");
+            for (let pi = 0; pi < paraMaps.length; pi++) {
+              const pm = paraMaps[pi];
+              const hi = pm.norm.indexOf(headChunk);
+              if (hi !== -1) {
+                const ti = pm.norm.indexOf(tailChunk, hi);
+                const endNormIdx = ti !== -1
+                  ? Math.min(pm.map.length - 1, ti + tailChunk.length - 1)
+                  : Math.min(pm.map.length - 1, hi + Math.min(expNorm.length, pm.norm.length - hi) - 1);
+                const [cs, ce] = expandToWordBounds(s.paragraphs[pi].text, pm.map[hi], pm.map[endNormIdx] + 1);
+                matched = { pidx: pi, start: cs, end: ce };
+                break;
+              }
+            }
+          }
+        }
+
+        // Pass 3: sliding 5-word window anywhere in explanation expanded to sentence bounds
+        if (!matched) {
+          const words = expNorm.split(" ").filter(Boolean);
+          for (let wi = 0; wi <= Math.max(0, words.length - 5) && !matched; wi += 2) {
+            const chunk = words.slice(wi, wi + 5).join(" ");
+            if (chunk.length < 14) continue;
+            for (let pi = 0; pi < paraMaps.length; pi++) {
+              const pm = paraMaps[pi];
+              const ci = pm.norm.indexOf(chunk);
+              if (ci !== -1) {
+                const raw = s.paragraphs[pi].text;
+                let sPos = pm.map[ci];
+                let ePos = pm.map[Math.min(pm.map.length - 1, ci + chunk.length - 1)] + 1;
+                while (sPos > 0 && !/[.!?]/.test(raw[sPos - 1])) sPos--;
+                while (sPos < raw.length && /\s/.test(raw[sPos])) sPos++;
+                while (ePos < raw.length && !/[.!?]/.test(raw[ePos])) ePos++;
+                if (ePos < raw.length && /[.!?]/.test(raw[ePos])) ePos++;
+                matched = { pidx: pi, start: sPos, end: ePos };
+                break;
+              }
+            }
+          }
+        }
+
+        if (matched) {
+          if (!rawByPara[matched.pidx]) rawByPara[matched.pidx] = [];
+          rawByPara[matched.pidx].push({ start: matched.start, end: matched.end, qnum: q.num });
+          qToPara[q.num] = matched.pidx;
+        }
+      });
+
+      const byPara = {};
+      Object.keys(rawByPara).forEach(k => {
+        const pi = Number(k);
+        const list = rawByPara[pi].sort((a, b) => a.start - b.start || a.end - b.end);
+        const merged = [];
+        list.forEach(item => {
+          const last = merged[merged.length - 1];
+          if (last && item.start < last.end) {
+            last.end = Math.max(last.end, item.end);
+            if (!last.qnums.includes(item.qnum)) last.qnums.push(item.qnum);
+          } else {
+            merged.push({ start: item.start, end: item.end, qnums: [item.qnum] });
+          }
+        });
+        merged.forEach(m => m.qnums.sort((a, b) => a - b));
+        byPara[pi] = merged;
+      });
+
+      const result = { byPara, qToPara };
+      EVIDENCE_CACHE[s.id] = result;
+      return result;
+    }
+
+    function renderParagraphHtml(text, pidx, evSpans, userHls, qStatusMap) {
+      const len = text.length;
+      if (!len) return "";
+      const activeEv = (state.submitted && state.showEvidence && evSpans && evSpans.length) ? evSpans : [];
+      const activeUser = (userHls && userHls.length) ? userHls : [];
+      if (!activeEv.length && !activeUser.length) return escapeHtml(text);
+
+      const pts = new Set([0, len]);
+      activeEv.forEach(sp => {
+        pts.add(Math.max(0, Math.min(len, sp.start)));
+        pts.add(Math.max(0, Math.min(len, sp.end)));
+      });
+      activeUser.forEach(hl => {
+        pts.add(Math.max(0, Math.min(len, hl.start)));
+        pts.add(Math.max(0, Math.min(len, hl.end)));
+      });
+      const sorted = Array.from(pts).sort((a, b) => a - b);
+
+      let out = "";
+      const emittedBadges = new Set();
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const a = sorted[i];
+        const b = sorted[i + 1];
+        if (b <= a) continue;
+        const seg = text.slice(a, b);
+        const ev = activeEv.find(sp => a >= sp.start && b <= sp.end);
+        const uhl = activeUser.find(hl => a >= hl.start && b <= hl.end);
+
+        if (ev) {
+          const isStart = (a === ev.start);
+          const idAttr = isStart ? ` id="ev-q-${ev.qnums[0]}"` : "";
+          const qData = ev.qnums.join(",");
+          out += `<mark${idAttr} data-ev-qs="${qData}" class="ev-mark">${escapeHtml(seg)}</mark>`;
+          if (b === ev.end) {
+            ev.qnums.forEach(qn => {
+              if (emittedBadges.has(qn)) return;
+              emittedBadges.add(qn);
+              const ok = qStatusMap[qn];
+              const cls = ok === true ? "ev-ok" : (ok === false ? "ev-bad" : "");
+              out += `<button type="button" data-ev-jump-q="${qn}" data-non-passage="1" title="Jump to Question ${qn} (${ok ? 'Correct' : 'Incorrect'})" class="ev-badge ${cls}">${qn}</button>`;
+            });
+          }
+        } else if (uhl) {
+          out += `<mark data-hl-id="${uhl.id}" class="user-hl hl-${uhl.color}" title="Click to remove highlight">${escapeHtml(seg)}</mark>`;
+        } else {
+          out += escapeHtml(seg);
+        }
+      }
+      return out;
+    }
+
+    function getPassageTextOffset(container, targetNode, targetOffset) {
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          if (node.parentElement && node.parentElement.closest('[data-non-passage="1"]')) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      let total = 0;
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node === targetNode) {
+          return total + targetOffset;
+        }
+        total += node.nodeValue.length;
+      }
+      return total;
+    }
+
+    function hideHlPopup() {
+      const pop = document.getElementById("hlPopup");
+      if (pop) {
+        pop.classList.add("hidden");
+        pop.classList.remove("flex");
+      }
+      _pendingHlRange = null;
+      _pendingRemoveHlId = null;
+    }
+
+    function showHlPopupAt(rect, mode) {
+      const pop = document.getElementById("hlPopup");
+      if (!pop) return;
+      const remBtn = document.getElementById("hlRemoveBtn");
+      const noteBtn = document.getElementById("hlAddNoteBtn");
+      const colorBtns = pop.querySelectorAll("[data-hl-pick]");
+      if (mode === "remove") {
+        colorBtns.forEach(b => b.classList.add("hidden"));
+        if (noteBtn) noteBtn.classList.add("hidden");
+        if (remBtn) remBtn.classList.remove("hidden");
+      } else {
+        colorBtns.forEach(b => b.classList.remove("hidden"));
+        if (noteBtn) noteBtn.classList.remove("hidden");
+        if (remBtn) remBtn.classList.add("hidden");
+      }
+      pop.classList.remove("hidden");
+      pop.classList.add("flex");
+      const popW = pop.offsetWidth || 210;
+      const popH = pop.offsetHeight || 38;
+      let left = rect.left + (rect.width / 2) - (popW / 2);
+      left = Math.max(10, Math.min(window.innerWidth - popW - 10, left));
+      let top = rect.top - popH - 10;
+      if (top < 10) top = rect.bottom + 10;
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    }
+
+    function handlePassageSelectionCheck() {
+      if (state.view !== "practice") return;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+      const text = sel.toString().trim();
+      if (text.length < 2) return;
+      const range = sel.getRangeAt(0);
+      const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+      const endEl = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement;
+      if (!startEl || !endEl) return;
+      const startPara = startEl.closest("[data-para-text]");
+      const endPara = endEl.closest("[data-para-text]");
+      if (!startPara || !endPara || startPara !== endPara) return;
+
+      const pidx = Number(startPara.getAttribute("data-para-text"));
+      const startOff = getPassageTextOffset(startPara, range.startContainer, range.startOffset);
+      const endOff = getPassageTextOffset(startPara, range.endContainer, range.endOffset);
+      if (endOff <= startOff) return;
+
+      _pendingHlRange = { pidx, start: startOff, end: endOff, text };
+      _pendingRemoveHlId = null;
+      const rect = range.getBoundingClientRect();
+      if (rect && (rect.width > 0 || rect.height > 0)) {
+        showHlPopupAt(rect, "create");
+      }
+    }
+
+    function applyUserHighlight(color) {
+      if (!_pendingHlRange) return;
+      const { pidx, start, end } = _pendingHlRange;
+      state.hlColor = color;
+      state.userHighlights = state.userHighlights.filter(h => !(h.pidx === pidx && h.start < end && h.end > start));
+      state.userHighlights.push({
+        id: "hl_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+        pidx, start, end, color
+      });
+      try { window.getSelection().removeAllRanges(); } catch (e) {}
+      hideHlPopup();
+      refreshPassageOnly();
+    }
+
+    function refreshPassageOnly() {
+      const s = SET_MAP[state.setId];
+      if (!s) return;
+      const container = document.getElementById("passageTextContainer");
+      if (!container) { render(); return; }
+      const evData = state.submitted ? findEvidenceSpansForSet(s) : { byPara: {}, qToPara: {} };
+      const qStatusMap = {};
+      if (state.submitted) {
+        s.questions.forEach(q => { qStatusMap[q.num] = isAnswerCorrect(q, state.userAnswers[q.num], s.type); });
+      }
+      const fontClasses = {
+        sm: "text-sm leading-relaxed",
+        base: "text-[15.5px] leading-[1.75]",
+        lg: "text-lg leading-[1.8]"
+      }[state.fontSize];
+
+      container.innerHTML = s.paragraphs.map((p, idx) => {
+        const paraHls = state.userHighlights.filter(h => h.pidx === idx);
+        const paraEv = evData.byPara[idx] || [];
+        return `
+          <div data-para-idx="${idx}" class="mb-4 rounded-lg">
+            ${p.label ? `<span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-indigo-600 text-white font-sans font-bold text-xs mr-2 align-middle shadow-xs select-none">${escapeHtml(p.label)}</span>` : ""}
+            <span data-para-text="${idx}" class="passage-serif text-slate-800 ${fontClasses}">${renderParagraphHtml(p.text, idx, paraEv, paraHls, qStatusMap)}</span>
+          </div>
+        `;
+      }).join("");
+
+      const clrBtn = document.getElementById("clearHighlightsBtn");
+      if (clrBtn) {
+        if (state.userHighlights.length > 0) {
+          clrBtn.classList.remove("hidden");
+          clrBtn.textContent = `Clear (${state.userHighlights.length})`;
+        } else {
+          clrBtn.classList.add("hidden");
+        }
+      }
+      bindPassageMarkEvents();
+    }
+
+    function locateEvidenceInPassage(qnum) {
+      const s = SET_MAP[state.setId];
+      if (!s || !state.submitted) return;
+      let needRender = false;
+      if (!state.showEvidence) {
+        state.showEvidence = true;
+        needRender = true;
+      }
+      if (window.innerWidth < 1024 && state.mobileTab !== "passage") {
+        state.mobileTab = "passage";
+        needRender = true;
+      }
+      if (needRender) render();
+
+      setTimeout(() => {
+        let target = document.getElementById(`ev-q-${qnum}`);
+        if (!target) {
+          const all = document.querySelectorAll("[data-ev-qs]");
+          for (const el of all) {
+            const qs = (el.getAttribute("data-ev-qs") || "").split(",").map(Number);
+            if (qs.includes(qnum)) { target = el; break; }
+          }
+        }
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          const allMarks = document.querySelectorAll("[data-ev-qs]");
+          allMarks.forEach(m => {
+            const qs = (m.getAttribute("data-ev-qs") || "").split(",").map(Number);
+            if (qs.includes(qnum)) {
+              m.classList.add("ev-pulse");
+              setTimeout(() => m.classList.remove("ev-pulse"), 1800);
+            }
+          });
+        } else {
+          showToast(`Evidence for Q${qnum} is shown in the Explanation below.`);
+        }
+      }, 60);
+    }
+
+    function jumpFromEvidenceToQuestion(qnum) {
+      if (window.innerWidth < 1024 && state.mobileTab !== "questions") {
+        state.mobileTab = "questions";
+        render();
+      }
+      setTimeout(() => {
+        const el = document.getElementById(`q-card-${qnum}`) || document.getElementById(`q-rev-${qnum}`);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          el.classList.add("q-card-pulse");
+          setTimeout(() => el.classList.remove("q-card-pulse"), 1500);
+        }
+      }, 60);
+    }
+
+    function bindPassageMarkEvents() {
+      document.querySelectorAll("[data-ev-jump-q]").forEach(btn => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const qn = Number(btn.getAttribute("data-ev-jump-q"));
+          jumpFromEvidenceToQuestion(qn);
+        });
+      });
+      document.querySelectorAll("[data-hl-id]").forEach(mark => {
+        mark.addEventListener("click", (e) => {
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed) return;
+          e.stopPropagation();
+          _pendingRemoveHlId = mark.getAttribute("data-hl-id");
+          _pendingHlRange = null;
+          showHlPopupAt(mark.getBoundingClientRect(), "remove");
+        });
+      });
     }
 
     // ==================== RENDERERS ====================
@@ -1050,13 +1536,21 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
       const curIdx = catSets.findIndex(x => x.id === s.id);
       const nextSet = curIdx >= 0 && curIdx + 1 < catSets.length ? catSets[curIdx + 1] : null;
 
-      // Render Passage Paragraphs
+      // Compute Post-Submit Answer Evidence Spans (Engnovate-style mint green + numbered badges)
+      const evData = state.submitted ? findEvidenceSpansForSet(s) : { byPara: {}, qToPara: {} };
+      const qStatusMap = {};
+      if (state.submitted) {
+        s.questions.forEach(q => { qStatusMap[q.num] = isAnswerCorrect(q, state.userAnswers[q.num], s.type); });
+      }
+
+      // Render Passage Paragraphs with User Highlights & Post-Submit Answer Evidence
       const passageHtml = s.paragraphs.map((p, idx) => {
-        const isHi = state.highlightedParas.has(idx);
+        const paraHls = state.userHighlights.filter(h => h.pidx === idx);
+        const paraEv = evData.byPara[idx] || [];
         return `
-          <div data-para-idx="${idx}" title="Click to highlight/unhighlight paragraph" class="mb-4 cursor-pointer transition rounded-lg p-1.5 -mx-1.5 hover:bg-amber-50/60 ${isHi ? 'para-highlighted' : ''}">
-            ${p.label ? `<span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-indigo-600 text-white font-sans font-bold text-xs mr-2 align-middle shadow-xs">${escapeHtml(p.label)}</span>` : ""}
-            <span class="passage-serif text-slate-800 ${fontClasses}">${escapeHtml(p.text)}</span>
+          <div data-para-idx="${idx}" class="mb-4 rounded-lg">
+            ${p.label ? `<span class="inline-flex items-center justify-center w-6 h-6 rounded-md bg-indigo-600 text-white font-sans font-bold text-xs mr-2 align-middle shadow-xs select-none">${escapeHtml(p.label)}</span>` : ""}
+            <span data-para-text="${idx}" class="passage-serif text-slate-800 ${fontClasses}">${renderParagraphHtml(p.text, idx, paraEv, paraHls, qStatusMap)}</span>
           </div>
         `;
       }).join("");
@@ -1222,12 +1716,28 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
             <!-- Left: Passage -->
             <section id="passagePane" class="desktop-split-left w-full h-full overflow-y-auto custom-scroll bg-[#fcfcfb] p-5 sm:p-7 lg:px-9 ${state.mobileTab === 'passage' ? 'block' : 'hidden lg:block'}">
               <div class="max-w-3xl mx-auto">
-                <div class="flex items-center justify-between gap-2 mb-2">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2.5 border-b border-slate-200/80">
                   <span class="text-xs font-semibold uppercase tracking-wider text-indigo-600">${escapeHtml(s.source)}</span>
-                  <span class="text-[11px] text-slate-400">Click any paragraph to highlight</span>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-slate-200 shadow-2xs text-[11px] text-slate-600">
+                      <span class="font-semibold hidden sm:inline">Highlighter:</span>
+                      <span class="text-[10px] text-slate-400 sm:hidden">Select text:</span>
+                      <button type="button" data-hl-default="yellow" title="Yellow highlight" class="w-3.5 h-3.5 rounded-full bg-[#fef08a] border ${state.hlColor === 'yellow' ? 'border-slate-900 ring-1 ring-slate-900' : 'border-slate-300'}"></button>
+                      <button type="button" data-hl-default="green" title="Green highlight" class="w-3.5 h-3.5 rounded-full bg-[#86efac] border ${state.hlColor === 'green' ? 'border-slate-900 ring-1 ring-slate-900' : 'border-slate-300'}"></button>
+                      <button type="button" data-hl-default="blue" title="Blue highlight" class="w-3.5 h-3.5 rounded-full bg-[#7dd3fc] border ${state.hlColor === 'blue' ? 'border-slate-900 ring-1 ring-slate-900' : 'border-slate-300'}"></button>
+                      <button type="button" data-hl-default="pink" title="Pink highlight" class="w-3.5 h-3.5 rounded-full bg-[#f9a8d4] border ${state.hlColor === 'pink' ? 'border-slate-900 ring-1 ring-slate-900' : 'border-slate-300'}"></button>
+                      <button type="button" id="clearHighlightsBtn" class="${state.userHighlights.length ? '' : 'hidden'} ml-1 text-[10px] font-bold text-rose-600 hover:underline">Clear (${state.userHighlights.length})</button>
+                    </div>
+                    ${state.submitted ? `
+                      <button type="button" id="toggleEvidenceBtn" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${state.showEvidence ? 'bg-[#7ef5c9]/60 border-emerald-500 text-emerald-950' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100'}">
+                        <span class="w-2 h-2 rounded-full ${state.showEvidence ? 'bg-emerald-600' : 'bg-slate-400'}"></span>
+                        <span>Answer Highlights: ${state.showEvidence ? 'ON' : 'OFF'}</span>
+                      </button>
+                    ` : ""}
+                  </div>
                 </div>
                 <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 mb-5 leading-snug">${escapeHtml(s.passage_title)}</h2>
-                <div>${passageHtml}</div>
+                <div id="passageTextContainer">${passageHtml}</div>
               </div>
             </section>
 
@@ -1350,12 +1860,15 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
 
       const reviewHtml = state.submitted ? `
         <div class="mt-3 pt-3 border-t ${correct ? 'border-emerald-200' : 'border-rose-200'} text-xs space-y-1.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="font-bold ${correct ? 'text-emerald-700' : 'text-rose-700'}">${correct ? "✓ Correct" : "✕ Incorrect"}</span>
-            <span class="text-slate-600">Your answer: <strong>${escapeHtml(val || "(Blank)")}</strong></span>
-            ${!correct ? `<span class="text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded font-bold">Correct: ${escapeHtml(q.answer)}</span>` : ""}
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-bold ${correct ? 'text-emerald-700' : 'text-rose-700'}">${correct ? "✓ Correct" : "✕ Incorrect"}</span>
+              <span class="text-slate-600">Your answer: <strong>${escapeHtml(val || "(Blank)")}</strong></span>
+              ${!correct ? `<span class="text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded font-bold">Correct: ${escapeHtml(q.answer)}</span>` : ""}
+            </div>
+            ${q.explanation ? `<button type="button" data-locate-q="${q.num}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#7ef5c9]/50 hover:bg-[#7ef5c9] text-emerald-950 font-bold border border-emerald-400 transition">Locate [${q.num}] ↗</button>` : ""}
           </div>
-          ${q.explanation ? `<p class="text-slate-600 leading-relaxed"><strong class="text-slate-800">Explanation:</strong> ${escapeHtml(q.explanation)}</p>` : ""}
+          ${q.explanation ? `<p class="text-slate-600 leading-relaxed"><strong class="text-slate-800">Evidence:</strong> ${escapeHtml(q.explanation)}</p>` : ""}
         </div>
       ` : "";
 
@@ -1385,12 +1898,15 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
             const val = state.userAnswers[q.num] || "";
             const ok = isAnswerCorrect(q, val, s.type);
             return `
-              <div class="rounded-xl border p-3.5 text-xs ${ok ? 'border-emerald-200 bg-emerald-50/50' : 'border-rose-200 bg-rose-50/50'}">
-                <div class="flex flex-wrap items-center gap-2 mb-1">
-                  <span class="font-bold text-slate-900">Q${q.num}</span>
-                  <span class="font-bold ${ok ? 'text-emerald-700' : 'text-rose-700'}">${ok ? "✓ Correct" : "✕ Incorrect"}</span>
-                  <span class="text-slate-600">Yours: <strong>${escapeHtml(val || "(Blank)")}</strong></span>
-                  <span class="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold">Key: ${escapeHtml(q.answer)}</span>
+              <div id="q-rev-${q.num}" class="rounded-xl border p-3.5 text-xs ${ok ? 'border-emerald-200 bg-emerald-50/50' : 'border-rose-200 bg-rose-50/50'}">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-bold text-slate-900">Q${q.num}</span>
+                    <span class="font-bold ${ok ? 'text-emerald-700' : 'text-rose-700'}">${ok ? "✓ Correct" : "✕ Incorrect"}</span>
+                    <span class="text-slate-600">Yours: <strong>${escapeHtml(val || "(Blank)")}</strong></span>
+                    <span class="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold">Key: ${escapeHtml(q.answer)}</span>
+                  </div>
+                  ${q.explanation ? `<button type="button" data-locate-q="${q.num}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#7ef5c9]/50 hover:bg-[#7ef5c9] text-emerald-950 font-bold border border-emerald-400 transition">Locate [${q.num}] ↗</button>` : ""}
                 </div>
                 ${q.explanation ? `<p class="text-slate-600 leading-relaxed">${escapeHtml(q.explanation)}</p>` : ""}
               </div>
@@ -1423,6 +1939,8 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
       const s = SET_MAP[state.setId];
       if (!s || state.submitted) return;
       state.submitted = true;
+      state.showEvidence = true;
+      hideHlPopup();
       stopTimer();
 
       let correct = 0;
@@ -1492,16 +2010,52 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
         });
       });
 
-      document.querySelectorAll("[data-para-idx]").forEach(el => {
-        el.addEventListener("click", () => {
-          const idx = Number(el.getAttribute("data-para-idx"));
-          if (state.highlightedParas.has(idx)) {
-            state.highlightedParas.delete(idx);
-            el.classList.remove("para-highlighted");
+      bindPassageMarkEvents();
+
+      const passageContainer = document.getElementById("passageTextContainer");
+      if (passageContainer) {
+        passageContainer.addEventListener("mouseup", () => {
+          setTimeout(handlePassageSelectionCheck, 15);
+        });
+        passageContainer.addEventListener("touchend", () => {
+          setTimeout(handlePassageSelectionCheck, 120);
+        });
+      }
+
+      document.querySelectorAll("[data-hl-default]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.hlColor = btn.getAttribute("data-hl-default");
+          if (_pendingHlRange) {
+            applyUserHighlight(state.hlColor);
           } else {
-            state.highlightedParas.add(idx);
-            el.classList.add("para-highlighted");
+            render();
+            showToast(`Highlighter color set to ${state.hlColor}. Select any text in the passage.`);
           }
+        });
+      });
+
+      const clrHlBtn = document.getElementById("clearHighlightsBtn");
+      if (clrHlBtn) {
+        clrHlBtn.addEventListener("click", () => {
+          state.userHighlights = [];
+          hideHlPopup();
+          refreshPassageOnly();
+          showToast("Cleared your passage highlights.");
+        });
+      }
+
+      const togEvBtn = document.getElementById("toggleEvidenceBtn");
+      if (togEvBtn) {
+        togEvBtn.addEventListener("click", () => {
+          state.showEvidence = !state.showEvidence;
+          render();
+        });
+      }
+
+      document.querySelectorAll("[data-locate-q]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const qn = Number(btn.getAttribute("data-locate-q"));
+          locateEvidenceInPassage(qn);
         });
       });
 
@@ -1788,6 +2342,56 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
     });
 
     window.addEventListener("hashchange", handleHashInit);
+
+    // Floating Highlight Popup Controls
+    document.querySelectorAll("[data-hl-pick]").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        applyUserHighlight(btn.getAttribute("data-hl-pick"));
+      });
+    });
+    document.getElementById("hlAddNoteBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (_pendingHlRange && _pendingHlRange.text) {
+        state.scratchpadText = (state.scratchpadText ? state.scratchpadText + "\n" : "") + "• " + _pendingHlRange.text;
+        state.notesOpen = true;
+        applyUserHighlight(state.hlColor);
+        render();
+        showToast("Highlighted & added to Notes!");
+      }
+    });
+    document.getElementById("hlRemoveBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (_pendingRemoveHlId) {
+        state.userHighlights = state.userHighlights.filter(h => h.id !== _pendingRemoveHlId);
+        hideHlPopup();
+        refreshPassageOnly();
+      }
+    });
+    document.getElementById("hlCloseBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      try { window.getSelection().removeAllRanges(); } catch (err) {}
+      hideHlPopup();
+    });
+    let _selTimer = null;
+    document.addEventListener("selectionchange", () => {
+      if (state.view !== "practice") return;
+      clearTimeout(_selTimer);
+      _selTimer = setTimeout(() => {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed) {
+          if (!_pendingRemoveHlId) hideHlPopup();
+          return;
+        }
+        handlePassageSelectionCheck();
+      }, 180);
+    });
+    document.addEventListener("mousedown", (e) => {
+      const pop = document.getElementById("hlPopup");
+      if (pop && !pop.contains(e.target) && !e.target.closest("[data-hl-id]")) {
+        hideHlPopup();
+      }
+    });
 
     // Boot
     loadStorage();

@@ -1488,9 +1488,19 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
 
     // ==================== RENDERERS ====================
 
+    let _lastRenderedKey = "";
     function render() {
       document.getElementById("studentNameLabel").textContent = state.studentName;
       const root = document.getElementById("appRoot");
+      const curKey = `${state.view}:${state.setId || ""}:${state.fullTestId || ""}:${state.fullTestPassageIdx || 0}`;
+      const sameScreen = curKey === _lastRenderedKey;
+
+      // Save scroll positions of left passage pane, right questions pane, and window when re-rendering same screen
+      const prevPassageScroll = sameScreen ? (document.getElementById("passagePane")?.scrollTop || 0) : 0;
+      const prevQuestionsScroll = sameScreen ? (document.getElementById("questionsPane")?.scrollTop || 0) : 0;
+      const prevWinY = sameScreen ? window.scrollY : 0;
+      _lastRenderedKey = curKey;
+
       if (state.view === "home") {
         root.innerHTML = renderHomeView();
         bindHomeEvents();
@@ -1506,6 +1516,14 @@ create policy "public_insert" on ielts_attempts for insert with check (true);</p
       } else if (state.view === "mistakes") {
         root.innerHTML = renderReadingMistakesView();
         bindReadingMistakesEvents();
+      }
+
+      if (sameScreen) {
+        const pp = document.getElementById("passagePane");
+        const qp = document.getElementById("questionsPane");
+        if (pp) pp.scrollTop = prevPassageScroll;
+        if (qp) qp.scrollTop = prevQuestionsScroll;
+        if (prevWinY > 0) window.scrollTo(0, prevWinY);
       }
     }
 
